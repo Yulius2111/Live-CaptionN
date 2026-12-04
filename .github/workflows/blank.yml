@@ -1,0 +1,70 @@
+name: Extract & Build APK
+
+# Cara pakai:
+#  A) Upload isi proyek ini langsung ke repo (gradlew ada di root), ATAU
+#  B) Upload SATU file .zip proyek ke root repo -> workflow otomatis meng-extract lalu build.
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract zip (jika ada) dan cari proyek
+        run: |
+          set -e
+          shopt -s nullglob
+          ZIPS=( *.zip )
+          if [ ${#ZIPS[@]} -gt 0 ]; then
+            rm -rf _extracted && mkdir -p _extracted
+            for z in "${ZIPS[@]}"; do
+              echo "Extract: $z"
+              unzip -q -o "$z" -d _extracted
+            done
+            G=$(find _extracted -name gradlew -type f | head -n1)
+            if [ -z "$G" ]; then echo "::error::gradlew tidak ditemukan di dalam zip"; exit 1; fi
+            ROOT=$(dirname "$G")
+          else
+            if [ ! -f gradlew ]; then echo "::error::gradlew tidak ditemukan di root repo"; exit 1; fi
+            ROOT=.
+          fi
+          echo "PROJECT_DIR=$ROOT" >> "$GITHUB_ENV"
+          echo "Proyek di: $ROOT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Siapkan nama APK
+        run: |
+          cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk" "LiveCaptionHijau-${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveCaptionHijau-apk
+          path: LiveCaptionHijau-${{ github.run_number }}.apk
+
+      - name: Publish ke Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: LiveCaptionHijau-${{ github.run_number }}.apk
